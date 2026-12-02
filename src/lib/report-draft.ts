@@ -30,7 +30,7 @@ export function defaultReportPeriod(
   const from = new Date(Date.parse(`${to}T12:00:00Z`) - 6 * 86400000)
     .toISOString()
     .slice(0, 10);
-  return { from, to, first: dates[0] ?? from };
+  return { from, to, first: dates[0] ?? from, last: dates.at(-1) ?? to };
 }
 export function reportRecords(
   records: ProgramRecord[],

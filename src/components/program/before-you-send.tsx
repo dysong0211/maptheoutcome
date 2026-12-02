@@ -8,7 +8,7 @@ import type { ProgramRecord, SourceVersion } from "@/lib/program-memory";
 import { insightStatus, type Reflection } from "@/stores/reflection-store";
 
 /** Shown under a report draft: what is included, what is unresolved, and a recorded sign-off. */
-export function BeforeYouSend({ programId, from, to, draftKey, records, insights = [], allInsights = [], undated, sources, evidenceChanged = false }: { programId: string; from: string; to: string; draftKey: string; records: ProgramRecord[]; insights?: Reflection[]; allInsights?: Reflection[]; undated: ProgramRecord[]; sources: SourceVersion[]; evidenceChanged?: boolean }) {
+export function BeforeYouSend({ programId, from, to, draftKey, records, insights = [], allInsights = [], undated, undatedIncluded = false, sources, evidenceChanged = false }: { programId: string; from: string; to: string; draftKey: string; records: ProgramRecord[]; insights?: Reflection[]; allInsights?: Reflection[]; undated: ProgramRecord[]; undatedIncluded?: boolean; sources: SourceVersion[]; evidenceChanged?: boolean }) {
   const proposals = useMemoryStore((s) => s.proposals);
   const t = useTracking();
   const role = useDemoStore((s) => s.role);
@@ -38,7 +38,7 @@ export function BeforeYouSend({ programId, from, to, draftKey, records, insights
         <li><b>{openInsights.length}</b> team insights in this period are still awaiting review and are left out{openInsights.length ? <> · <Link href="/review">Open review ↗</Link></> : null}.</li>
         <li><b>{ai.length}</b> started as AI suggestions and were edited or approved by a person.</li>
         <li><b>{open.length}</b> suggestions in this period are still awaiting a decision{open.length ? <> · <Link href="/review">Open review ↗</Link></> : null}.</li>
-        <li><b>{undated.length}</b> approved findings are left out because their event date is not confirmed{undated.length ? <> · confirm the date in <Link href="/review">Review ↗</Link></> : null}.</li>
+        <li><b>{undated.length}</b> approved findings have no confirmed event date{undatedIncluded ? <>. They are included in the report pack and download, marked &quot;date not confirmed&quot;. The plain-text draft below leaves them out</> : <> and are left out of the report</>}{undated.length ? <> · confirm the date in <Link href="/review">Review ↗</Link></> : null}.</li>
       </ul>
       <details>
         <summary>Included findings and sources</summary>

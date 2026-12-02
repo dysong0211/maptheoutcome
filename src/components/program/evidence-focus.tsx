@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Sparkles, FileText, ArrowUpRight } from "lucide-react";
 import { useProgramEvidence } from "./use-program-evidence";
+import { themeFor } from "@/lib/report-visuals";
 import { citationMatchesSource } from "@/lib/program-evidence-view";
 
 /** A compact, source-backed entry point. Never labels sample records as live AI. */
@@ -28,7 +29,10 @@ export function EvidenceFocus({ finance = false }: { finance?: boolean }) {
     });
     if (!same && chosen.length < 3) chosen.push(r);
   }
-  const display = finance ? items : items.length ? items : chosen;
+  // Status comes from the reviewed records themselves. Plans and targets are shown only when nothing else is reviewed.
+  const fallback = [...records].sort((a, b) => rank(a.kind) - rank(b.kind)).slice(0, 3);
+  const financeRecords = records.filter((r) => themeFor({ kind: r.kind, text: r.statement, title: r.title }) === "finance").slice(0, 3);
+  const display = finance ? (items.length ? items : financeRecords) : items.length ? items : chosen.length ? chosen : fallback;
   return (
     <section className="evidence-focus" aria-label="Evidence highlights">
       <header>
@@ -110,7 +114,9 @@ export function EvidenceFocus({ finance = false }: { finance?: boolean }) {
       </div>
       {!display.length && (
         <p>
-          {sources.length
+          {records.length
+            ? `${records.length} reviewed finding${records.length === 1 ? " is" : "s are"} saved. Open Reports or Outcome trail to see ${records.length === 1 ? "it" : "them"}.`
+            : sources.length
             ? `${sources.length} document${sources.length === 1 ? " is" : "s are"} uploaded, but no findings are reviewed yet. They appear here once a finding is approved.`
             : "Add a source to start finding connections."}
         </p>

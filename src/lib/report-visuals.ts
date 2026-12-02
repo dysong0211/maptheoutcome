@@ -55,10 +55,12 @@ export const THEMES: { id: ThemeId; title: string; gloss: string; lead: string }
   { id: "lessons", title: "Lessons", gloss: "What worked, what to repeat or change", lead: "What worked, what did not, and what to repeat or change, as recorded in reviewed sources." },
 ];
 
+/** Money wording strong enough to place a Decision or Change under Finance (a budget allocation or an overspend rule is a finance item, not only an update). Risks, Questions and Lessons keep their own theme. */
+const FINANCE_DECISION_WORDS = /\b(budget\w*|allocat\w*|reallocat\w*|overspen\w*|overrun|expenditures?|disburse\w*|spending)\b|\b(usd|us\$)\s?[\d,.]+|\$\s?\d/i;
 const FINANCE_WORDS = /\b(budget|budgets|budgeted|expenditure|expenditures|spend|spending|spent|funding|funds?|financ\w*|disburse\w*|usd|us\$|invoice|invoices|salary|salaries)\b|\$\s?\d/i;
 
 /** Which of the five report themes an item belongs to. Rule-based on the reviewer's own labels and wording. */
-/** One rule for every screen (Overview, Insights, Program summary, report): an explicit theme or a Lesson/Risk/Question/Decision/Change type decides first; budget wording only places untyped results under Finance. */
+/** One rule for every screen (Overview, Insights, Program summary, report): an explicit theme or a Lesson/Risk/Question type decides first; Decisions and Changes about budgets, allocations, overspend or amounts of money go to Finance; other budget wording places untyped results under Finance. */
 export function themeFor(item: { kind?: string; theme?: string; text?: string; title?: string }, typeFirst = true): ThemeId {
   if (item.theme) {
     const t = item.theme.toLowerCase();
@@ -70,6 +72,7 @@ export function themeFor(item: { kind?: string; theme?: string; text?: string; t
   if (!typeFirst && FINANCE_WORDS.test(`${item.text ?? ""} ${item.title ?? ""}`)) return "finance";
   if (item.kind === "Risk" || item.kind === "Question") return "challenges";
   if (item.kind === "Lesson") return "lessons";
+  if ((item.kind === "Decision" || item.kind === "Change") && FINANCE_DECISION_WORDS.test(`${item.text ?? ""} ${item.title ?? ""}`)) return "finance";
   if (item.kind === "Decision" || item.kind === "Change") return "updates";
   if (typeFirst && FINANCE_WORDS.test(`${item.text ?? ""} ${item.title ?? ""}`)) return "finance";
   return "progress";
@@ -140,20 +143,37 @@ export const refsText = (items: PackItem[]) => (items.length ? `References\n${it
 
 /** Limitations, grouped so a repeated limit appears once with every reference number it applies to. */
 export type Limitation = { text: string; refs: number[] };
-export function limitationsOf(items: PackItem[]): Limitation[] {
+const limitSentences = (t: string) => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+/** Sentences that several items repeat. They are stated once in the standing note instead of once per item. */
+export function sharedLimits(items: PackItem[]): Limitation[] {
   const m = new Map<string, number[]>();
-  for (const it of items) if (it.limit && it.ref) m.set(sentence(it.limit), [...(m.get(sentence(it.limit)) ?? []), it.ref]);
+  for (const it of items) if (it.limit && it.ref) for (const x of new Set(limitSentences(it.limit))) m.set(sentence(x), [...(m.get(sentence(x)) ?? []), it.ref]);
+  return [...m].filter(([, refs]) => refs.length >= 2).map(([text, refs]) => ({ text, refs }));
+}
+export function limitationsOf(items: PackItem[]): Limitation[] {
+  const shared = new Set(sharedLimits(items).map((x) => x.text));
+  const m = new Map<string, number[]>();
+  for (const it of items) {
+    if (!it.limit || !it.ref) continue;
+    const own = limitSentences(it.limit).filter((x) => !shared.has(sentence(x))).join(" ");
+    if (own) m.set(sentence(own), [...(m.get(sentence(own)) ?? []), it.ref]);
+  }
   return [...m].map(([text, refs]) => ({ text, refs }));
 }
 const refList = (refs: number[]) => refs.map((r) => `[${r}]`).join(" ");
 export const STANDING_LIMIT = "All statements were approved by a reviewer and are recorded as the sources state them. They are not independently verified. Outputs and reported community change are not verified outcomes.";
+const limited = (items: PackItem[]) => new Set(items.filter((i) => i.limit && i.ref).map((i) => i.ref)).size;
+export const standingNotes = (items: PackItem[]) => {
+  const all = limited(items);
+  return [STANDING_LIMIT, ...sharedLimits(items).map((x) => (x.refs.length >= all ? x.text : `${x.text} (applies to ${refList(x.refs)})`))];
+};
 export const limitationsText = (items: PackItem[]) => {
   const l = limitationsOf(items);
-  return `Limitations\n- ${STANDING_LIMIT}${l.map((x) => `\n- ${refList(x.refs)} ${x.text}`).join("")}`;
+  return `Limitations${standingNotes(items).map((x) => `\n- ${x}`).join("")}${l.map((x) => `\n- ${refList(x.refs)} ${x.text}`).join("")}`;
 };
 export const limitationsHtml = (items: PackItem[]) => {
   const l = limitationsOf(items);
-  return `<h3>Limitations</h3><p class="lead">${esc(STANDING_LIMIT)}</p>${l.length ? `<table class="sumtable"><thead><tr><th>Applies to</th><th>Limitation</th></tr></thead><tbody>${l.map((x) => `<tr><td>${esc(refList(x.refs))}</td><td>${esc(x.text)}</td></tr>`).join("")}</tbody></table>` : ""}`;
+  return `<h3>Limitations</h3>${standingNotes(items).map((x) => `<p class="lead">${esc(x)}</p>`).join("")}${l.length ? `<table class="sumtable" width="100%" style="table-layout:fixed;width:100%"><colgroup><col width="18%"><col width="82%"></colgroup><thead><tr><th>Applies to</th><th>Limitation</th></tr></thead><tbody>${l.map((x) => `<tr><td>${esc(refList(x.refs))}</td><td>${esc(x.text)}</td></tr>`).join("")}</tbody></table>` : ""}`;
 };
 
 /** One bullet per reviewed statement. Limits are not repeated under each bullet: they sit in the Limitations section under the same reference number. */
@@ -482,6 +502,16 @@ export function summaryChart(sections: PackSection[]): Chart | null {
   };
 }
 
+/** Small reports get one count chart (statements by theme) or none. Larger reports keep the full evidence-base set. */
+export const SMALL_REPORT_ITEMS = 10;
+export function annexChartsFor(sections: PackSection[], sourceCount: number, charts: Chart[]): Chart[] {
+  const total = sections.reduce((n, x) => n + x.items.length, 0);
+  if (total >= SMALL_REPORT_ITEMS) return [flowChart(sections, sourceCount), summaryChart(sections), ...charts].filter((c): c is Chart => !!c);
+  const themesUsed = sections.filter((x) => x.items.length).length;
+  const one = themesUsed >= 2 ? summaryChart(sections) : null;
+  return one ? [one] : [];
+}
+
 const THEME_COLOR: Record<string, string> = { updates: PALETTE[5], progress: PALETTE[0], finance: PALETTE[1], challenges: PALETTE[2], lessons: PALETTE[3] };
 const moneyNum = (v: string, suffix?: string) => {
   const n = Number(v.replace(/,/g, ""));
@@ -545,7 +575,7 @@ export function headline(sections: PackSection[], from: string, to: string, sour
   const lines = rows.map((r) => `- ${r.area}${r.level ? ` (${r.level})` : ""}: ${r.text} [${r.ref}]`);
   const emptyThemes = sections.filter((x) => !x.items.length).map((x) => x.title);
   const sentenceText = `${lines.join("\n")}${more > 0 ? `\n(${more} more reviewed ${more === 1 ? "statement" : "statements"} in the sections below.)` : ""}${emptyThemes.length ? `\nNothing reviewed yet: ${emptyThemes.join(", ")}.` : ""}\n${note}`;
-  const table = `<table class="sumtable"><thead><tr><th>Theme</th><th>Statement</th><th>Ref</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.area)}${r.level ? `<br><small>${esc(r.level)}</small>` : ""}</td><td>${esc(r.text)}</td><td>[${r.ref}]</td></tr>`).join("")}</tbody></table>`;
+  const table = `<table class="sumtable" width="100%" style="table-layout:fixed;width:100%"><colgroup><col width="16%"><col width="74%"><col width="10%"></colgroup><thead><tr><th>Theme</th><th>Statement</th><th>Ref</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.area)}${r.level ? `<br><small>${esc(r.level)}</small>` : ""}</td><td>${esc(r.text)}</td><td>[${r.ref}]</td></tr>`).join("")}</tbody></table>`;
   const html = `${table}${more > 0 ? `<p class="meta">${more} more reviewed ${more === 1 ? "statement" : "statements"} in the sections below.</p>` : ""}${emptyThemes.length ? `<p class="meta">Nothing reviewed yet: ${esc(emptyThemes.join(", "))}.</p>` : ""}<p class="meta">${esc(note)}</p>`;
   const n = (c: number, one: string, many: string) => `${c} ${c === 1 ? one : many}`;
   const base = `Evidence base (a count of reviewed items, not a result): ${counts ? `${n(counts.findings, "reviewed finding", "reviewed findings")} and ${n(counts.insights, "approved team insight", "approved team insights")}` : n(total, "reviewed item", "reviewed items")} from ${n(sourceCount, "source document", "source documents")}, ${from} to ${to}. Approved by a reviewer, not independently verified.`;
@@ -574,7 +604,7 @@ export function reportHtml(opts: {
 }) {
   const stats = opts.stats.map((s) => `<div class="stat"><b>${esc(s.value)}</b><span>${esc(s.label)}</span></div>`).join("");
   let fig = 0;
-  const figure = (c: Chart) => `<figure>${c.img ? `<img src="${c.img}" alt="${esc(c.title)}" style="max-width:100%">` : c.svg}<figcaption>Figure ${++fig}. ${esc(c.title)}. ${esc(c.caption)}</figcaption></figure>`;
+  const figure = (c: Chart) => `<figure>${c.img ? `<img src="${c.img}" alt="${esc(c.title)}" width="640" style="max-width:100%;height:auto">` : c.svg}<figcaption>Figure ${++fig}. ${esc(c.title)}. ${esc(c.caption)}</figcaption></figure>`;
   const sumFigs = (opts.summaryCharts ?? []).map(figure).join("");
   const tableBlock = opts.tableChart ? `<h2>Chart from uploaded data</h2><p class="limit">Uploaded data, not verified results. Status of the table: ${esc(opts.tableStatus ?? "not reviewed")}. Check the numbers against the original before presenting them as results.</p>${figure(opts.tableChart)}` : "";
   const charts = opts.charts.map(figure).join("");
@@ -584,7 +614,7 @@ h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin-top:32px;border-bottom
 .sub{color:#475569;margin:0 0 16px}.stats{display:flex;gap:12px;flex-wrap:wrap}.stat{border:1px solid #cbd5e1;border-radius:8px;padding:10px 16px}.stat b{display:block;font-size:22px}.stat span{font-size:12px;color:#475569}
 .item{border-left:3px solid #0f766e;padding:2px 0 2px 12px;margin:12px 0}.item p{margin:2px 0}.meta{font-size:12px;color:#475569}.limit{font-size:13px;color:#7c2d12}
 figure{margin:16px 0}figure svg{max-width:100%;height:auto;border:1px solid #e2e8f0}figcaption{font-size:12px;color:#475569}blockquote{margin:6px 0;padding:4px 12px;background:#f1f5f9;border-radius:4px;font-style:italic;font-size:13px}.callout{background:#f0fdfa;border-left:4px solid #0f766e;padding:6px 16px;margin:8px 0}table.sumtable{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}.sumtable th,.sumtable td{border:1px solid #cbd5e1;padding:5px 8px;text-align:left;vertical-align:top}.sumtable th{background:#e6f4f1}details.refs{margin-top:28px;border-top:1px solid #cbd5e1;padding-top:8px;font-size:12px}details.refs li{margin:4px 0}.callout h4{color:#0f766e;margin:10px 0 2px}.lead{color:#475569;font-size:13px}.cite{color:#475569;font-size:12px}.pts li{margin:6px 0}.caveat{margin-top:32px;font-size:12px;color:#475569;border-top:1px solid #cbd5e1;padding-top:8px}
-</style></head><body><h1>${esc(opts.title)}</h1><p class="sub">${esc(opts.programName)} · Evidence window ${esc(opts.from)} to ${esc(opts.to)}</p>${opts.structure?.front ?? ""}${opts.headline?.sentence ? `<h2>${opts.structure ? "Reported points by theme" : "Summary"}</h2><div class="callout">${opts.headline.html ?? `<p>${esc(opts.headline.sentence)}</p>`}</div>${sumFigs}` : ""}<h2>Updates, progress, finance, challenges and lessons</h2>${opts.sections.map((x) => sectionHtml(x, false)).join("")}${opts.structure?.back ?? ""}<h2>Limitations</h2>${limitationsHtml(opts.sections.flatMap((x) => x.items)).replace("<h3>Limitations</h3>", "")}${tableBlock}${opts.charts.length ? `<h2>Annex: evidence base</h2><p class="meta">${esc(opts.headline?.base ?? "")} These charts count reviewed items. They do not measure results or impact.</p>${charts}` : ""}${refsHtml(opts.sections.flatMap((x) => x.items))}<p class="caveat">${esc(opts.caveat)}</p></body></html>`;
+</style></head><body><h1>${esc(opts.title)}</h1><p class="sub">${esc(opts.programName)} · Evidence window ${esc(opts.from)} to ${esc(opts.to)}</p>${opts.structure?.front ?? ""}${opts.headline?.sentence && !(opts.structure && opts.sections.reduce((n, x) => n + x.items.length, 0) <= SMALL_REPORT_ITEMS) ? `<h2>${opts.structure ? "Reported points by theme" : "Summary"}</h2><div class="callout">${opts.headline.html ?? `<p>${esc(opts.headline.sentence)}</p>`}</div>${sumFigs}` : ""}<h2>Updates, progress, finance, challenges and lessons</h2>${opts.sections.map((x) => sectionHtml(x, false)).join("")}${opts.structure?.back ?? ""}<h2>Limitations</h2>${limitationsHtml(opts.sections.flatMap((x) => x.items)).replace("<h3>Limitations</h3>", "")}${tableBlock}${opts.charts.length ? `<h2>Annex: evidence base</h2><p class="meta">${esc(opts.headline?.base ?? "")} These charts count reviewed items. They do not measure results or impact.</p>${charts}` : ""}${refsHtml(opts.sections.flatMap((x) => x.items))}<p class="caveat">${esc(opts.caveat)}</p></body></html>`;
                       }
 
 /* ---------- UN-style report structure (cover, executive summary, results table) ---------- */
@@ -776,7 +806,8 @@ const ref = (r: number) => `[${r}]`;
 
 export function structureHtml(s: Structure) {
   const small = "font-size:12px;color:#475569;margin-top:4px;overflow-wrap:anywhere";
-  const cover = `<div class="report-cover" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin:8px 0">${s.cover.map((c) => `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:6px 9px;background:#f0fbf8"><div style="font-size:11px;color:#475569;text-transform:uppercase;letter-spacing:.03em">${esc(c.label)}</div><div style="overflow-wrap:anywhere${c.value === NOT_RECORDED ? ";color:#7c2d12" : ""}">${esc(c.value)}</div></div>`).join("")}</div>`;
+  const coverRows = s.cover.map((c) => `<tr><th scope="row" style="width:28%;text-align:left;background:#e6f4f1;border:1px solid #cbd5e1;padding:5px 8px;font-size:12px;color:#334155;vertical-align:top">${esc(c.label)}</th><td style="border:1px solid #cbd5e1;padding:5px 8px;overflow-wrap:anywhere${c.value === NOT_RECORDED ? ";color:#7c2d12" : ""}">${esc(c.value)}</td></tr>`).join("");
+  const cover = `<table class="report-cover" width="100%" style="border-collapse:collapse;width:100%;table-layout:fixed;margin:8px 0;font-size:13px"><colgroup><col width="28%"><col width="72%"></colgroup><tbody>${coverRows}</tbody></table>`;
   const exec = `<h2>Executive summary</h2>${s.summary.map((p) => `<p style="margin:6px 0">${esc(p)}</p>`).join("")}${s.points.length ? `<p><b>Main reported results</b></p><ul>${s.points.map((p) => `<li>${esc(p.text)} ${ref(p.ref)}</li>`).join("")}</ul>` : ""}`;
   const metric = (label: string, value: string) => `<div style="min-width:96px"><div style="font-size:11px;color:#475569;text-transform:uppercase">${label}</div><div style="font-size:17px;font-weight:600;overflow-wrap:anywhere">${esc(value)}</div></div>`;
   const indCard = (r: IndicatorRow) => {
@@ -787,8 +818,8 @@ export function structureHtml(s: Structure) {
   const ind = `<h2>Delivery indicators</h2>${s.indicators.length ? `${s.indicators.map(indCard).join("")}<p class="meta">From the programme's delivery checks (Program setup)${s.sample ? ". This programme is the built-in illustrative sample, so these are example figures" : ""}. Delivery records are not proof of impact.</p>` : `<p class="meta">No delivery indicators are set up in Program setup.</p>`}`;
   const resCard = (r: Structure["results"][number]) => `<div style="border-left:3px solid #94a3b8;padding:6px 10px;margin:8px 0;background:#f8fafc"><div style="overflow-wrap:anywhere"><b>${ref(r.ref)}</b> ${esc(r.text)}${r.team ? " <small>(team interpretation, not a verified finding)</small>" : ""}</div><div style="${small}">Level: ${esc(r.level)} &middot; Event date: ${esc(r.date)} &middot; Source: ${esc(r.source)}</div></div>`;
   const results = `<h2>Reported results from reviewed findings</h2>${s.results.length ? s.results.map(resCard).join("") : `<p class="meta">No results reviewed in this window yet.</p>`}<p class="meta">These are reviewed findings only. They carry no baseline, target or variance. Those appear in the Delivery indicators above when indicators are set up.</p>`;
-  const changes = `<h2>Reported changes and corrections</h2>${s.changes.length ? `<ul>${s.changes.map((c) => `<li>${esc(c.text)} ${ref(c.ref)} <small>${esc(c.source)}</small></li>`).join("")}</ul><p class="meta">Listed because the item is a change or its wording signals a correction. Check each against the earlier figure it replaces.</p>` : `<p class="meta">None recorded in the reviewed findings.</p>`}`;
-  const fwd = `<h2>Decisions, open questions and next steps</h2>${s.forward.length ? `<ul>${s.forward.map((c) => `<li><b>${esc(c.kind)}:</b> ${esc(c.text)} ${ref(c.ref)}</li>`).join("")}</ul>` : `<p class="meta">None recorded in the reviewed findings.</p>`}`;
+  const changes = `<h2>Reported changes and corrections</h2>${s.changes.length ? `<p>Changes and corrections are listed in the theme sections above, not repeated here: ${s.changes.map((c) => ref(c.ref)).join(" ")}. Check each against the earlier figure it replaces.</p>` : `<p class="meta">None recorded in the reviewed findings.</p>`}`;
+  const fwd = `<h2>Decisions, open questions and next steps</h2>${s.forward.length ? `<p>Each decision and open question appears once, with its reference, in the theme sections above: ${s.forward.map((c) => `${esc(c.kind)} ${ref(c.ref)}`).join(", ")}.</p>` : `<p class="meta">None recorded in the reviewed findings.</p>`}`;
   const gaps = `<h2>Information not recorded</h2><ul>${s.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>`;
   return { front: `${cover}${exec}${ind}${results}`, back: `${changes}${fwd}${gaps}` };
 }
@@ -798,8 +829,8 @@ export function structureText(s: Structure) {
   const exec = `Executive summary\n${s.summary.join("\n")}${s.points.length ? `\nMain reported results\n${s.points.map((p) => `- ${p.text} ${ref(p.ref)}`).join("\n")}` : ""}`;
   const ind = `Delivery indicators\n${s.indicators.length ? s.indicators.map((r) => `- ${r.indicator} | Baseline: ${r.baseline} | Target: ${r.target} | Actual: ${r.actual} | Variance: ${r.variance} | Period: ${r.period} | Source: ${r.source} (${r.status})`).join("\n") : "No delivery indicators are set up in Program setup."}${s.sample ? "\nBuilt-in illustrative sample programme: example figures." : ""}`;
   const results = `Reported results from reviewed findings\n${s.results.length ? s.results.map((r) => `- ${ref(r.ref)} ${r.text} | Level: ${r.level} | Event date: ${r.date} | Source: ${r.source}${r.team ? " | Team interpretation, not a verified finding" : ""}`).join("\n") : "No results reviewed in this window yet."}\nThis list shows reviewed findings only. They carry no baseline, target or variance. Those appear in the Delivery indicators above when indicators are set up.`;
-  const changes = `Reported changes and corrections\n${s.changes.length ? s.changes.map((c) => `- ${c.text} ${ref(c.ref)} (${c.source})`).join("\n") : "None recorded in the reviewed findings."}`;
-  const fwd = `Decisions, open questions and next steps\n${s.forward.length ? s.forward.map((c) => `- ${c.kind}: ${c.text} ${ref(c.ref)}`).join("\n") : "None recorded in the reviewed findings."}`;
+  const changes = `Reported changes and corrections\n${s.changes.length ? `Listed in the theme sections, not repeated here: ${s.changes.map((c) => ref(c.ref)).join(" ")}. Check each against the earlier figure it replaces.` : "None recorded in the reviewed findings."}`;
+  const fwd = `Decisions, open questions and next steps\n${s.forward.length ? `Each appears once, with its reference, in the theme sections: ${s.forward.map((c) => `${c.kind} ${ref(c.ref)}`).join(", ")}.` : "None recorded in the reviewed findings."}`;
   const gaps = `Information not recorded\n${s.missing.map((m) => `- ${m}`).join("\n")}`;
   return { front: [cover, exec, ind, results].join("\n\n"), back: [changes, fwd, gaps].join("\n\n") };
 }

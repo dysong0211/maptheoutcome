@@ -665,7 +665,7 @@ export function FileDropZone({
   const liveSources = useMemoryStore((state) => state.sources);
   const liveMessage = (result: CaptureResult) => {
     const disposition = result.sourceId ? liveSources.find((s) => s.id === result.sourceId)?.reviewDisposition : undefined;
-    return disposition === "repository-only" ? "Saved to repository without review" : disposition === "saved" ? "Review saved; reviewer approval is separate" : result.message;
+    return disposition === "repository-only" ? "Saved to repository without review" : disposition === "saved" ? "Saved and approved" : result.message;
   };
   const [insightIds, setInsightIds] = useState<string[]>([]);
   const [insightsOpen, setInsightsOpen] = useState(false);
@@ -1114,7 +1114,7 @@ export function SourceDetailView({ id }: { id: string }) {
                 {source.reviewDisposition === "repository-only"
                   ? "Saved to repository without review"
                   : source.reviewDisposition === "saved"
-                    ? "Review saved; reviewer approval is separate"
+                    ? "Saved and approved"
                     : (source.processingNote ?? (source.processingStatus === "text-ready"
                   ? "browser text available"
                   : "preview only; extraction not run"))}

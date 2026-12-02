@@ -9,6 +9,9 @@ import {
   buildSections,
   compareChart,
   evidenceCharts,
+  annexChartsFor,
+  SMALL_REPORT_ITEMS,
+  standingNotes,
   flowChart,
   financeCharts,
   chronologyChart,
@@ -282,7 +285,7 @@ export function ReportPack({
   const caveat = "Findings and insights were approved by a reviewer and are not independently verified. Charts count evidence items or plot uploaded tables as given. They are not measured results. Check consent and disclosure before sharing.";
   const head = headline(sections, from, to, sourceCount, { findings: records.length, insights: insights.length }, excludedUndated);
   const sumCharts = useMemo(() => [...financeCharts(sections), chronologyChart(sections)].filter((c): c is Chart => !!c), [sections]);
-  const annexCharts = useMemo(() => [flowChart(sections, sourceCount), summaryChart(sections), ...charts].filter((c): c is Chart => !!c), [sections, sourceCount, charts]);
+  const annexCharts = useMemo(() => annexChartsFor(sections, sourceCount, charts), [sections, sourceCount, charts]);
   const allItems = sections.flatMap((x) => x.items);
   // Cover details the app does not hold. Typed here, kept in this browser per programme, and used in the copy and download.
   const coverKey = `maptoc-report-cover:${program?.id ?? programName}`;
@@ -306,7 +309,7 @@ export function ReportPack({
   };
   const scopeLine = `${programName} · Evidence window ${from} to ${to}`;
   const fullText = () =>
-    [title, scopeLine, structText.front, `${empty ? "Summary" : "Reported points by theme"}\n${head.sentence}`, ...sections.map((x) => sectionText(x, false)), structText.back, limitationsText(allItems), hypText, refsText(allItems), ...(tChart.chart ? [`Chart from uploaded data (not verified results; table status: ${tChart.status})\n[Chart: ${tChart.chart.title}. Paste the chart image separately, or use the formatted copy.]`] : [])].filter(Boolean).join("\n\n");
+    [title, scopeLine, structText.front, (allItems.length <= SMALL_REPORT_ITEMS && !empty ? "" : `${empty ? "Summary" : "Reported points by theme"}\n${head.sentence}`), ...sections.map((x) => sectionText(x, false)), structText.back, limitationsText(allItems), hypText, refsText(allItems), ...(tChart.chart ? [`Chart from uploaded data (not verified results; table status: ${tChart.status})\n[Chart: ${tChart.chart.title}. Paste the chart image separately, or use the formatted copy.]`] : [])].filter(Boolean).join("\n\n");
   const empty = records.length + insights.length === 0;
   return (
     <section className="memory-card report-draft-panel report-pack" aria-labelledby="pack-title" style={{ minWidth: 0, maxWidth: "100%" }}>
@@ -404,7 +407,7 @@ export function ReportPack({
           <table className="pack-table-sum">
             <thead><tr><th style={{ minWidth: "5rem" }}>Applies to</th><th>Limitation</th></tr></thead>
             <tbody>
-              <tr><td style={{ minWidth: "5rem" }}>All</td><td>All statements were approved by a reviewer and are recorded as the sources state them. They are not independently verified. Outputs and reported community change are not verified outcomes.</td></tr>
+              {standingNotes(allItems).map((t, k) => <tr key={`s${k}`}><td style={{ minWidth: "5rem" }}>{k === 0 ? "All" : "Standing"}</td><td>{t}</td></tr>)}
               {limitationsOf(allItems).map((l, i) => <tr key={i}><td style={{ minWidth: "5rem" }}>{l.refs.map((r) => `[${r}]`).join(" ")}</td><td>{l.text}</td></tr>)}
             </tbody>
           </table>

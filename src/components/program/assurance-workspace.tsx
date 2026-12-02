@@ -212,6 +212,21 @@ export function AssuranceWorkspace({ view }: { view: View }) {
                 <Play size={17} />
                 Run Program Assurance
               </button>
+              {health.checks.filter((c) => c.control.status === "proposed" && (!c.control.definition?.programId || !workspace.program || c.control.definition.programId === workspace.program.id)).length > 1 && (
+                <button
+                  className="as-button"
+                  disabled={!reviewer}
+                  title={reviewer ? undefined : "Only the Assurance reviewer role can confirm requirements. Use the role switch to change."}
+                  onClick={() => {
+                    const ids = health.checks.filter((c) => c.control.status === "proposed" && (!c.control.definition?.programId || !workspace.program || c.control.definition.programId === workspace.program.id)).map((c) => c.control.id);
+                    try { for (const id of ids) dispatch({ type: "confirm", id }); } catch (e) { setError(e instanceof Error ? e.message : "Could not confirm."); return; }
+                    setError("");
+                    setMessage(`${ids.length} requirements confirmed by the reviewer. Press Run Program Assurance to check them all.`);
+                  }}
+                >
+                  Confirm all {health.checks.filter((c) => c.control.status === "proposed" && (!c.control.definition?.programId || !workspace.program || c.control.definition.programId === workspace.program.id)).length} proposed requirements
+                </button>
+              )}
             </header>
             <div className="health-meta">
               <span>

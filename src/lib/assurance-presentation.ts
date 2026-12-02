@@ -175,6 +175,13 @@ const checkBriefs: Record<
     why: "A spending summary alone cannot establish that transactions reconcile.",
   },
 };
+/** A "Cannot check yet" line that names the missing input and the next step. */
+function needNext(raw: string) {
+  const t = raw.trim().replace(/\.+$/, "");
+  if (!t) return "Missing: the program figures or documents this check reads. Add them on the Program or Evidence page, then press Recheck.";
+  if (/^(review|select|upload|add|confirm|use|link|enter)\b/i.test(t)) return `Next step: ${t}. Then press Recheck.`;
+  return `Missing: ${t}. Add it on the Program or Evidence page, then press Recheck.`;
+}
 export function presentCheck(
   c: Control,
   state: AssuranceState,
@@ -213,6 +220,7 @@ export function presentCheck(
                     ? "Follow-up needed"
                     : "Approval needed"
               : "Cannot check yet";
+  const cannot = flag === "Cannot check yet";
   const tone =
     c.status === "proposed" || !run
       ? "amber"
@@ -239,7 +247,9 @@ export function presentCheck(
             ? "Recheck the updated source versions"
             : run.outcome === "Passed"
               ? "No document gap found by this specific check"
-              : brief?.missing || "A supported check and its required inputs",
+              : cannot
+                ? needNext(run?.missing || brief?.missing || "")
+                : brief?.missing || "A supported check and its required inputs",
     why: brief?.why || c.clause,
     action:
       c.status === "proposed"

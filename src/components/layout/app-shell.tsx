@@ -334,6 +334,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           )}
+          {ready && role !== "program" && (
+            <div role="status" data-testid="role-notice" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <span>
+                You are viewing as <strong>{role === "funder" ? "Funder / Viewer" : "Assurance reviewer"}</strong>.{" "}
+                {role === "funder"
+                  ? "This role is read-only, so uploading, analysing and confirming checks are switched off."
+                  : "This role reviews and confirms checks. Uploading and analysing documents need the Program Manager role."}
+              </span>
+              <button type="button" className="rounded-md border border-amber-300 bg-white px-3 py-1 text-xs font-medium hover:bg-amber-100" onClick={() => setRole("program")}>
+                Switch to Program Manager
+              </button>
+            </div>
+          )}
           {ready ? (
             children
           ) : (

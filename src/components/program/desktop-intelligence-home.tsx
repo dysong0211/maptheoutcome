@@ -47,7 +47,7 @@ export function DesktopIntelligenceHome() {
       ok
         ? skip
           ? "Saved to repository without review."
-          : "Review saved. Open the review inbox for reviewer approval, then see the finding in Program Summary."
+          : "Saved and approved. The findings now appear in Program Summary."
         : "Keep or dismiss each suggestion before saving.",
     );
   }

@@ -378,6 +378,19 @@ export function DocumentProgramSetup({
                 Accepted suggestions become proposed checks. A reviewer confirms
                 them before the first assurance run.
               </p>
+              {suggestions.some((s) => s.decision === "pending") && (
+                <button
+                  type="button"
+                  disabled={disabled || selectedChanged}
+                  onClick={() =>
+                    setSuggestions((all) =>
+                      all.map((s) => (s.decision === "pending" ? { ...s, decision: "accepted" } : s)),
+                    )
+                  }
+                >
+                  Accept all {suggestions.filter((s) => s.decision === "pending").length} remaining
+                </button>
+              )}
               <button
                 className="issue-action"
                 disabled={disabled || !accepted || selectedChanged}

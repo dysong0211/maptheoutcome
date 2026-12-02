@@ -71,7 +71,7 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
     localDay(),
     [...approved.map((i) => i.observedOn), ...uploadDays],
   );
-  const [to, setTo] = useState(period.to);
+  const [to, setTo] = useState(period.last);
   const [from, setFrom] = useState(period.first);
   const [prompt, setPrompt] = useState("Weekly program update");
   const [reportKind, setReportKind] = useState<ReportKind>("program-update");
@@ -80,8 +80,8 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
   useEffect(() => {
     if (datesTouched || reportKind !== "program-update") return;
     setFrom(period.first);
-    setTo(period.to);
-  }, [datesTouched, reportKind, period.first, period.to]);
+    setTo(period.last);
+  }, [datesTouched, reportKind, period.first, period.last]);
   const [draft, setDraft] = useState("");
   const [draftContext, setDraftContext] = useState<{
     from: string;
@@ -106,7 +106,7 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
     setDraft("");
     setDraftContext(null);
     setError("");
-    setTo(period.to);
+    setTo(period.last);
     setFrom(period.first);
     setDatesTouched(false);
   }, [programId]);
@@ -230,7 +230,7 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
                 setTo(longPeriod.to);
               } else {
                 setFrom(period.first);
-                setTo(period.to);
+                setTo(period.last);
               }
               setDatesTouched(next !== "program-update");
             }}>
@@ -303,7 +303,7 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
               onClick={() => {
                 setDatesTouched(false);
                 setFrom(period.first);
-                setTo(period.to);
+                setTo(period.last);
                 setError("");
               }}
             >
@@ -314,9 +314,18 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
             </span>
           </div>}
           {outsideWindow > 0 && (
-            <p role="status" className="report-draft-scope">
-              {outsideWindow} approved {outsideWindow === 1 ? "item falls" : "items fall"} outside these dates and will not appear in the draft. Widen the dates to include {outsideWindow === 1 ? "it" : "them"}.
-            </p>
+            <div role="alert" className="report-draft-scope" style={{ border: "1px solid #d97706", borderLeft: "5px solid #d97706", background: "#fffbeb", color: "#7c2d12", padding: "10px 12px", borderRadius: 8, fontWeight: 600, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+              <span>
+                Left out of this report: {outsideWindow} approved {outsideWindow === 1 ? "item falls" : "items fall"} outside {from} to {to}.
+              </span>
+              <button
+                type="button"
+                className="memory-action memory-secondary"
+                onClick={() => { setDatesTouched(false); setFrom(period.first); setTo(period.last); setError(""); }}
+              >
+                Include {outsideWindow === 1 ? "it" : "them"} (all reviewed dates)
+              </button>
+            </div>
           )}
           {undatedRecords.length > 0 && (
             <p role="status" className="report-draft-scope">
@@ -424,7 +433,7 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
       {draft && draftContext?.programId === programId && (
-        <BeforeYouSend programId={programId} from={draftContext.from} to={draftContext.to} draftKey={draftVersionKey(draftContext, draft, evidenceKey)} records={reportRecords(records, sources, draftContext.from, draftContext.to)} insights={reportInsights(reflections, sources, draftContext.from, draftContext.to)} allInsights={allReflections} undated={undatedRecords} sources={sources} evidenceChanged={evidenceChanged} />
+        <BeforeYouSend programId={programId} from={draftContext.from} to={draftContext.to} draftKey={draftVersionKey(draftContext, draft, evidenceKey)} records={reportRecords(records, sources, draftContext.from, draftContext.to)} insights={reportInsights(reflections, sources, draftContext.from, draftContext.to)} allInsights={allReflections} undated={undatedRecords} undatedIncluded={includeUndated} sources={sources} evidenceChanged={evidenceChanged} />
       )}
       {isDefault && (
         <>

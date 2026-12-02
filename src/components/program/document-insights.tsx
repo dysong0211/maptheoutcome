@@ -36,7 +36,7 @@ function FindingCard({ proposal }: { proposal: EvidenceProposal }) {
     setNotice(
       ok
         ? action === "kept"
-          ? "Kept for reviewer approval."
+          ? "Kept. It is approved when you save the review."
           : "Dismissed from your shortlist."
         : "No change saved. Check your role or wording.",
     );
@@ -59,14 +59,20 @@ function FindingCard({ proposal }: { proposal: EvidenceProposal }) {
         <span className="status-triple text-slate-500">
           <small>Processing: {proposal.generation ? "AI-suggested" : "Sample suggestion"}</small>
           <small>
-            Human review:{" "}
-            {proposal.status !== "pending"
-              ? proposal.status
-              : proposal.triage === "kept"
-                ? "kept, awaiting approval"
-                : proposal.triage === "dismissed"
-                  ? "dismissed"
-                  : "awaiting review"}
+            Your review:{" "}
+            {proposal.triage === "kept" || proposal.status !== "pending"
+              ? "kept"
+              : proposal.triage === "dismissed"
+                ? "dismissed"
+                : "not reviewed yet"}
+          </small>
+          <small>
+            Approval:{" "}
+            {proposal.status === "pending"
+              ? proposal.triage === "kept"
+                ? "when you save the review"
+                : "not yet"
+              : proposal.status}
           </small>
           <small>Verification: not independently verified</small>
         </span>
@@ -393,7 +399,7 @@ export function DocumentInsights({
             </p>
           </div>
           <p className="text-sm text-slate-600">
-            Keep useful findings for reviewer approval. Nothing is marked
+            Keep useful findings, then save the review to approve them. Nothing is marked
             achieved automatically.
           </p>
         </>
@@ -448,9 +454,24 @@ function SourceReviewButtons({
 }) {
   const [notice, setNotice] = useState("");
   const role = useDemoStore((s) => s.role);
+  const allProposals = useMemoryStore((s) => s.proposals);
+  const undecided = allProposals.filter((p) => p.citation.versionId === sourceId && p.status === "pending" && !p.triage);
   return (
     <div className="border-t pt-3">
       <div className="flex flex-wrap gap-2">
+        {!documentOnly && undecided.length > 1 && (
+          <button
+            className="memory-action memory-secondary"
+            disabled={disabled || role !== "program"}
+            onClick={() => {
+              const prepare = useMemoryStore.getState().prepareProposal;
+              const n = undecided.filter((p) => prepare(p.id, "kept", p.draftStatement ?? p.statement)).length;
+              setNotice(`Kept ${n} findings. Read each one and edit or dismiss any that are wrong. Saving the review approves the kept findings.`);
+            }}
+          >
+            Keep all {undecided.length} findings
+          </button>
+        )}
         {!documentOnly && (
           <button
             className="memory-action"
@@ -458,7 +479,7 @@ function SourceReviewButtons({
             onClick={() =>
               setNotice(
                 useMemoryStore.getState().saveSourceReviews([sourceId], "saved")
-                  ? "Review saved; reviewer approval is separate."
+                  ? "Saved and approved. The findings now count in Summary, Insights and reports."
                   : "Keep or dismiss each suggestion first.",
               )
             }
