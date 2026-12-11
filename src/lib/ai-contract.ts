@@ -31,10 +31,16 @@ export const aiRequestSchema = z
       });
     if (new Set(value.sources.map((s) => s.id)).size !== value.sources.length)
       ctx.addIssue({ code: "custom", message: "Duplicate source IDs." });
-    if (JSON.stringify(value).length > 160_000)
+    if (value.sources.length > 12)
       ctx.addIssue({
         code: "custom",
-        message: "Select fewer documents (160,000 character limit).",
+        message: "Select fewer documents (12 per request).",
+      });
+    // One request must finish inside the server's 150-second budget; the ask path selects documents first.
+    if (JSON.stringify(value).length > 80_000)
+      ctx.addIssue({
+        code: "custom",
+        message: "Select fewer documents (80,000 character limit per request).",
       });
   });
 export type AIRequest = z.infer<typeof aiRequestSchema>;
@@ -70,17 +76,17 @@ export const aiOutputSchema = z.object({
           "Lesson",
           "Question",
         ]),
-        statement: z.string().min(1).max(1500),
-        limitation: z.string().min(1).max(1000),
+        statement: z.string().min(1).max(600),
+        limitation: z.string().min(1).max(300),
         sourceId: z.string().min(1).max(200),
         passageId: z.string().max(200),
-        quote: z.string().trim().min(1).max(3000),
+        quote: z.string().trim().min(1).max(600),
         eventDate: z.string().max(20).nullable().optional(),
         placeInQuote: z.string().max(80).nullable().optional(),
         locator: z.string().min(1).max(300),
       }),
     )
-    .max(12),
+    .max(8),
   nextSteps: z.array(z.string().min(1).max(500)).max(4),
 });
 // New provider responses must include the document field; old saved responses remain readable.
@@ -89,11 +95,19 @@ export const aiProviderOutputSchema = aiOutputSchema.extend({
   requirements: z.array(aiRequirementSchema).max(8),
 });
 export type AIOutput = z.infer<typeof aiOutputSchema>;
+/** A suggestion the validator would not keep, kept for the reviewer to see instead of discarding the whole answer. */
+export type RejectedFinding = {
+  title: string;
+  reason: "unknown-source" | "quote-not-in-source" | "chunk-failed" | "document-limit";
+  quote: string;
+};
 export type AIResult = AIOutput & {
   runId: string;
   model: string;
   generatedAt: string;
   transcription: boolean;
+  /** Suggestions dropped by the validator. Present so the interface can say what was not kept. */
+  rejected?: RejectedFinding[];
 };
 
 // Return only source fields intended for the provider; never send the full store.
@@ -113,26 +127,31 @@ export function validateAIOutput(
   raw: unknown,
   request: AIRequest,
   transcription: boolean,
-): AIOutput {
+): { output: AIOutput; rejected: RejectedFinding[] } {
   const output = aiOutputSchema.parse(raw);
   if (output.document?.readable === false && output.findings.length)
     throw new Error("Unreadable documents cannot produce findings.");
-  for (const finding of output.findings) {
+  const rejected: RejectedFinding[] = [];
+  const kept = output.findings.filter((finding) => {
     // A place is kept only when those exact words appear in the quoted passage. Otherwise it is dropped, never guessed.
     const place = (finding.placeInQuote ?? "").trim();
     finding.placeInQuote = place && finding.quote.includes(place) ? place : null;
     const source = request.sources.find((s) => s.id === finding.sourceId);
-    if (!source)
-      throw new Error("The AI response referenced an unknown source.");
+    if (!source) {
+      rejected.push({ title: finding.title, reason: "unknown-source", quote: finding.quote });
+      return false;
+    }
     if (!transcription) {
       const passage = source.passages.find((p) => p.id === finding.passageId);
-      if (!passage || !passage.text.includes(finding.quote))
-        throw new Error(
-          "A quotation could not be matched to its source. Please try again.",
-        );
+      if (!passage || !passage.text.includes(finding.quote)) {
+        rejected.push({ title: finding.title, reason: "quote-not-in-source", quote: finding.quote });
+        return false;
+      }
       finding.locator = passage.locator;
     }
-  }
+    return true;
+  });
+  output.findings = kept;
   if (request.mode !== "requirements" && output.requirements?.length)
     throw new Error("Requirements are only returned in requirements mode.");
   if (request.mode === "requirements" && output.findings.length)
@@ -148,5 +167,5 @@ export function validateAIOutput(
       return true;
     });
   }
-  return output;
+  return { output, rejected };
 }

@@ -352,8 +352,9 @@ export const useMemoryStore = create<MemoryState>()(
           state.events.some((e) => e.id === result.runId)
         )
           return false;
+        let keptFindings = result.findings;
         try {
-          validateAIOutput(
+          keptFindings = validateAIOutput(
             result,
             {
               mode: "analyze",
@@ -361,10 +362,11 @@ export const useMemoryStore = create<MemoryState>()(
               sources: [aiSource(source)],
             },
             result.transcription,
-          );
+          ).output.findings;
         } catch {
           return false;
         }
+        if (!keptFindings.length) return false;
         if (result.transcription && source.passages.length) return false;
         const passages = result.transcription
           ? result.findings.map((finding, i) => ({
@@ -374,7 +376,7 @@ export const useMemoryStore = create<MemoryState>()(
               origin: "ai-transcription" as const,
             }))
           : [];
-        const proposals: EvidenceProposal[] = result.findings.map(
+        const proposals: EvidenceProposal[] = keptFindings.map(
           (finding, i) => ({
             id: `${result.runId}-${i}`,
             kind: finding.kind,

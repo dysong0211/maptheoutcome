@@ -58,18 +58,22 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
     .filter((source) => source.origin === "browser-upload")
     .map((source) => recordDate(source.sourceDate.slice(0, 10)))
     .filter((day): day is string => !!day);
+  // Findings with no stated event date are anchored to their source document's date, so the opening window covers them.
+  const sourceDays = sources
+    .map((source) => recordDate(source.sourceDate.slice(0, 10)))
+    .filter((day): day is string => !!day);
   const period = defaultReportPeriod(
     records,
     program?.periodEnd ?? "",
     localDay(),
-    approved.map((i) => i.observedOn),
+    [...approved.map((i) => i.observedOn), ...sourceDays],
   );
   // Longer reports (interviews, final, impact) should open on a window that covers uploaded documents too.
   const longPeriod = defaultReportPeriod(
     records,
     program?.periodEnd ?? "",
     localDay(),
-    [...approved.map((i) => i.observedOn), ...uploadDays],
+    [...approved.map((i) => i.observedOn), ...uploadDays, ...sourceDays],
   );
   const [to, setTo] = useState(period.last);
   const [from, setFrom] = useState(period.first);
@@ -162,6 +166,8 @@ export function CreateReport({ embedded = false }: { embedded?: boolean }) {
         sources,
         origin: location.origin,
         insights: reflections,
+        projects: projectScope.projects,
+        sourceProjects: projectScope.map,
       });
       setError("");
       setDraft(result.text);

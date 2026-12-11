@@ -404,6 +404,32 @@ export function DocumentInsights({
           </p>
         </>
       )}
+      {result?.rejected?.length ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+          <p className="font-medium">
+            {result.rejected.length} AI suggestion
+            {result.rejected.length === 1 ? " was" : "s were"} not kept
+          </p>
+          <p className="mt-1 text-slate-600">
+            {result.rejected.some((r) => r.reason === "quote-not-in-source")
+              ? "The quotation could not be matched to the source text. Nothing was approved from them."
+              : "They could not be matched to this document."}
+          </p>
+          <ul className="mt-2 list-disc pl-5 text-slate-700">
+            {result.rejected.slice(0, 5).map((r, i) => (
+              <li key={`${r.title}-${i}`}>
+                {r.title}
+                {r.quote ? `: “${r.quote.slice(0, 160)}${r.quote.length > 160 ? "…" : ""}”` : ""}
+              </li>
+            ))}
+          </ul>
+          {result.rejected.length > 5 && (
+            <p className="mt-1 text-slate-500">
+              and {result.rejected.length - 5} more.
+            </p>
+          )}
+        </div>
+      ) : null}
       {summaryActions}
       {reviewControls && (
         <SourceReviewButtons

@@ -44,13 +44,16 @@ const rec=ms.getState().records.find(x=>x.proposalId===q.id);
 assert.equal(reportRecords([rec],src,'2026-11-10','2026-11-14').length,1,'confirmed date inside window');
 assert.equal(reportRecords([rec],src,'2026-11-13','2026-11-14').length,0,'outside window excluded');
 const un={...rec,eventDateBasis:'document-date'};
-assert.equal(reportRecords([un],src,'2026-01-01','2026-12-31').length,0,'unconfirmed date never enters a dated report');
-assert.equal(undatedReportRecords([un],src).length,1);
+// A finding with no stated date is anchored to its source document's date and labelled, never dropped silently.
+assert.equal(reportRecords([un],src,'2026-01-01','2026-12-31').length,1,'unconfirmed date is anchored to the source document date');
+assert.equal(undatedReportRecords([un],src).length,0,'an anchored finding is not listed as having no date');
+const noDate={...rec,eventDate:'',eventDateBasis:'document-date'};
+assert.equal(undatedReportRecords([noDate],src).length,0,'source document date is used when the record has none');
 const q2=ms.getState().proposals.find(x=>x.status==='pending');
 assert.equal(ms.getState().review(q2.id,'approved','Checked','ok',false,{reportingPeriod:'Q3 2026'}),true);
 assert.equal(ms.getState().records.find(x=>x.proposalId===q2.id).reportingPeriod,'Q3 2026');
 const rep=createPeriodReport({title:'T',programName:'P',from:'2026-01-01',to:'2026-12-31',records:[un],sources:src,origin:'https://example.test'});
-assert.match(rep.text,/DATE NOT CONFIRMED/);assert.doesNotMatch(rep.text,/example\.test\/sources\/view/);assert.equal(rep.count,0);
+assert.match(rep.text,/dated by source document/);assert.doesNotMatch(rep.text,/example\.test\/sources\/view/);assert.equal(rep.count,1);
 const trk=require('../src/stores/tracking-store.ts').useTracking;
 roles.getState().setRole('program');trk.setState({signoffs:[]});
 trk.getState().signOff({id:'a',programId:'p',draftKey:'k',stage:'signed',name:'X',at:'2026-01-01'});
@@ -77,7 +80,7 @@ console.log('Pilot change checks passed: event dates, dismissed review, conditio
   const {validateAIOutput}=require('../src/lib/ai-contract.ts');
   const req={mode:'requirements',question:'q',sources:[{id:'s',title:'A',sourceDate:'2026-01-01',version:1,passages:[{id:'p1',locator:'Section 4',text:'At least 40% of funded ventures must be women-led. Costs shall not exceed 1,200 USD per venture.'}]}]};
   const good={statement:'Women-led ventures',comparator:'min',threshold:40,unit:'%',sourceId:'s',passageId:'p1',quote:'At least 40% of funded ventures must be women-led.',locator:'x'};
-  const out=validateAIOutput({document:null,findings:[],nextSteps:[],requirements:[good,{...good,threshold:55},{...good,quote:'Invented sentence 40%'},{...good,statement:'Cost',comparator:'max',threshold:1200,unit:'USD',quote:'Costs shall not exceed 1,200 USD per venture.'}]},req,false);
+  const out=validateAIOutput({document:null,findings:[],nextSteps:[],requirements:[good,{...good,threshold:55},{...good,quote:'Invented sentence 40%'},{...good,statement:'Cost',comparator:'max',threshold:1200,unit:'USD',quote:'Costs shall not exceed 1,200 USD per venture.'}]},req,false).output;
   assert.equal(out.requirements.length,2,'invented number and invented quote dropped');
   assert.equal(out.requirements[0].locator,'Section 4');
   assert.throws(()=>validateAIOutput({document:null,findings:[],nextSteps:[],requirements:[good]},{...req,mode:'ask'},false));

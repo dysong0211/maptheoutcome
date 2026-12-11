@@ -10,13 +10,20 @@ const source = initialSources[0];
 const result = {
   document: { readable:true, type:'Field report', summary:'Reports prenatal outreach reach.', suggestedConnection:'Maternal care access' },
   findings:[{title:'Reported reach',kind:'Result',statement:'Reported reach was 1,240 women.',limitation:'Reach is not lasting impact.',sourceId:source.id,passageId:source.passages[0].id,quote:'Outreach activities reached 1,240 pregnant women',locator:source.passages[0].locator}],
-  nextSteps:['Collect follow-up evidence.'],runId:'document-test',model:'mock',generatedAt:new Date().toISOString(),transcription:false,
+  nextSteps:['Collect follow-up evidence.'],requirements:[],runId:'document-test',model:'mock',generatedAt:new Date().toISOString(),transcription:false,
 };
 assert.equal(aiProviderOutputSchema.safeParse(result).success,true);
 assert.equal(aiProviderOutputSchema.safeParse({...result,document:undefined}).success,false);
 const request = {mode:'analyze',question:'Analyze',sources:[aiSource(source)]};
 assert.throws(()=>validateAIOutput({...result,document:{...result.document,readable:false}},request,false));
-assert.throws(()=>validateAIOutput({...result,findings:[{...result.findings[0],quote:'invented'}]},request,false));
+// A bad quotation no longer discards the answer: it is rejected and reported.
+const partial = validateAIOutput({...result,findings:[{...result.findings[0],quote:'invented'}]},request,false);
+assert.equal(partial.output.findings.length,0);
+assert.equal(partial.rejected.length,1);
+assert.equal(partial.rejected[0].reason,'quote-not-in-source');
+const mixed = validateAIOutput({...result,findings:[result.findings[0],{...result.findings[0],title:'Invented',quote:'invented'}]},request,false);
+assert.equal(mixed.output.findings.length,1,'A valid finding survives next to a rejected one');
+assert.equal(mixed.rejected.length,1);
 const before = store.getState().records.length;
 const { overviewRecords } = require('../src/lib/overview-summary.ts');
 const summaryCount = () => overviewRecords(store.getState().records, store.getState().sources).length;

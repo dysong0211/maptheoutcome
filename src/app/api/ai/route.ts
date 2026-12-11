@@ -55,6 +55,7 @@ function failure(error: unknown) {
         error instanceof AIError
           ? error.message
           : "Invalid AI request. Check your documents and try again.",
+      code: error instanceof AIError ? error.code : "provider",
     },
     {
       status: error instanceof AIError ? error.status : 400,
@@ -125,7 +126,7 @@ export async function POST(request: Request) {
     if (!parsed.success)
       throw new AIError(
         400,
-        "Select 1–40 documents and a question, within the 160,000 character limit.",
+        "Select 1–12 documents and a question, within the 80,000 character limit.",
       );
     if (
       file &&

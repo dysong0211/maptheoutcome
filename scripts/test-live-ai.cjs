@@ -94,7 +94,7 @@ async function main() {
       }).success,
       false,
     );
-    assert.throws(() =>
+    assert.equal(
       validateAIOutput(
         {
           ...output,
@@ -102,9 +102,10 @@ async function main() {
         },
         request,
         false,
-      ),
+      ).rejected[0]?.reason,
+      "quote-not-in-source",
     );
-    assert.throws(() =>
+    assert.equal(
       validateAIOutput(
         {
           ...output,
@@ -112,7 +113,8 @@ async function main() {
         },
         request,
         true,
-      ),
+      ).rejected[0]?.reason,
+      "unknown-source",
     );
 
     let providerBody;
@@ -165,7 +167,7 @@ async function main() {
           },
         ],
       });
-    await assert.rejects(() => generateAI(request), /could not be validated/);
+    await assert.rejects(() => generateAI(request), /matched the source text/);
     global.fetch = async () =>
       Response.json({ status: "incomplete", output: [] });
     await assert.rejects(() => generateAI(request), /incomplete/);

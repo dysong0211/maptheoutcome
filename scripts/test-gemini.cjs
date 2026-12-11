@@ -14,7 +14,7 @@ let body;global.fetch=async(url,init)=>{assert.equal(url,'https://generativelang
 const result=await generateAI(request);assert.equal(result.findings.length,1);assert.equal(body.generationConfig.responseMimeType,'application/json');assert.ok(body.generationConfig.responseSchema);assert.ok(body.system_instruction);assert.ok(!JSON.stringify(result).includes('test-placeholder'));
 for(const [status,message] of [[429,/quota or rate/],[503,/temporarily busy/],[403,/rejected/]]){global.fetch=async()=>new Response('',{status});await assert.rejects(generateAI(request),message)}
 global.fetch=async()=>Response.json({candidates:[]});await assert.rejects(generateAI(request),/incomplete/);
-global.fetch=async()=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify({...output,findings:[{...output.findings[0],quote:'Fabricated quotation'}]})}]}}]});await assert.rejects(generateAI(request),/validated/);
+global.fetch=async()=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify({...output,findings:[{...output.findings[0],quote:'Fabricated quotation'}]})}]}}]});await assert.rejects(generateAI(request),/matched the source text|not match the required structure/);
 global.fetch=async()=>{throw Error('offline')};await assert.rejects(generateAI(request),/timed out or could not connect/);
 console.log('Gemini offline tests passed: provider selection, request schema, response validation, missing/bad citations, 429/503/403, incomplete response, connection failure.');
 }finally{global.fetch=fetchBefore;for(const k of Object.keys(process.env))if(!(k in old))delete process.env[k];Object.assign(process.env,old)}})().catch(e=>{console.error(e);process.exitCode=1});

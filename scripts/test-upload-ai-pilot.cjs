@@ -228,17 +228,18 @@ function matches(item, wanted) {
   });
   let fabricatedQuoteRejected = false,
     unsupportedStatementAccepted = false;
-  try {
-    validateAIOutput(
+  {
+    const probe = validateAIOutput(
       output("Employment improved", "All participants gained employment."),
       request,
       false,
     );
-  } catch {
-    fabricatedQuoteRejected = true;
+    fabricatedQuoteRejected =
+      probe.output.findings.length === 0 &&
+      probe.rejected.some((r) => r.reason === "quote-not-in-source");
   }
-  try {
-    validateAIOutput(
+  {
+    const probe = validateAIOutput(
       output(
         "The workshops caused full employment for every participant.",
         probeSource.passages[0].text,
@@ -246,9 +247,7 @@ function matches(item, wanted) {
       request,
       false,
     );
-    unsupportedStatementAccepted = true;
-  } catch {
-    /* capture actual behavior */
+    unsupportedStatementAccepted = probe.output.findings.length > 0;
   }
   const checks = cases.flatMap((item) => item.checks);
   const report = {

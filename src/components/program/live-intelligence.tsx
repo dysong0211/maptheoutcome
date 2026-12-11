@@ -6,6 +6,7 @@ import { useMemoryStore } from "@/stores/program-memory-store";
 import { useDemoStore } from "@/stores/demo-store";
 import { aiProviderName, analyzeSource, requestAI, useAIStatus } from "@/lib/ai-client";
 import { aiSource, type AIResult } from "@/lib/ai-contract";
+import { ASK_MAX_CHARS, ASK_MAX_SOURCES, selectAskSources } from "@/lib/ask-selection";
 import type { SourceVersion } from "@/lib/program-memory";
 import { useProgramEvidence } from "./use-program-evidence";
 import { programAISources } from "@/lib/program-evidence-view";
@@ -161,8 +162,10 @@ export function LiveSummary({
   const [result, setResult] = useState<AIResult | null>(null);
   const [error, setError] = useState("");
   const candidates = programAISources(sources, sourceIds);
+  // The question decides which documents are sent, so a long programme does not time out the request.
+  const selection = selectAskSources(question, candidates);
   // Result is hidden as soon as its evidence selection or question changes.
-  const scope = JSON.stringify({ question, sources: candidates.map(aiSource) });
+  const scope = JSON.stringify({ question, sources: selection.chosen.map(aiSource) });
   const [resultScope, setResultScope] = useState("");
   const showingLiveResult = Boolean(result && resultScope === scope);
   useEffect(() => {
@@ -172,7 +175,7 @@ export function LiveSummary({
     <div className="my-3">
       <button
         className="memory-action memory-secondary"
-        disabled={!status.ready || busy || !candidates.length}
+        disabled={!status.ready || busy || !selection.chosen.length}
         onClick={async () => {
           setBusy(true);
           setError("");
@@ -182,7 +185,7 @@ export function LiveSummary({
               await requestAI({
                 mode: "ask",
                 question,
-                sources: candidates.map(aiSource),
+                sources: selection.chosen.map(aiSource),
               }),
             );
             setResultScope(scope);
@@ -197,7 +200,7 @@ export function LiveSummary({
       </button>
       <p className="mt-1 text-xs text-slate-500">
         {status.ready
-          ? `${candidates.length} source versions will be sent to ${aiProviderName(status.provider)}.`
+          ? `${selection.chosen.length} of ${candidates.length} documents selected (up to ${ASK_MAX_SOURCES}, ${Math.round(ASK_MAX_CHARS / 1000)}k characters) will be sent to ${aiProviderName(status.provider)}.`
           : status.message}
       </p>
       {error && (

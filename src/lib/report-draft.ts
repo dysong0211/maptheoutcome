@@ -32,6 +32,23 @@ export function defaultReportPeriod(
     .slice(0, 10);
   return { from, to, first: dates[0] ?? from, last: dates.at(-1) ?? to };
 }
+/**
+ * The date a finding is placed on. A finding with no stated event date is anchored to its source
+ * document's date and stays labelled "dated by source document"; it is never presented as the event date.
+ */
+export function recordAnchor(
+  record: ProgramRecord,
+  sources: SourceVersion[],
+): { date: string | null; basis: "stated" | "confirmed" | "document-date" | null } {
+  const stated = recordDate(record.eventDate);
+  if (stated && record.eventDateBasis !== "document-date")
+    return { date: stated, basis: record.eventDateBasis ?? "stated" };
+  const source = sources.find((s) => s.id === record.citation.versionId);
+  const sourceDay = source ? recordDate(source.sourceDate) : null;
+  const anchor = stated ?? sourceDay;
+  return anchor ? { date: anchor, basis: "document-date" } : { date: null, basis: null };
+}
+
 export function reportRecords(
   records: ProgramRecord[],
   sources: SourceVersion[],
@@ -41,12 +58,11 @@ export function reportRecords(
   if (!validDate(from) || !validDate(to) || from > to) return [];
   return records
     .filter((record) => {
-      const date = recordDate(record.eventDate);
+      const anchor = recordAnchor(record, sources);
       return (
-        date &&
-        record.eventDateBasis !== "document-date" &&
-        date >= from &&
-        date <= to &&
+        anchor.date !== null &&
+        anchor.date >= from &&
+        anchor.date <= to &&
         citationMatchesSource(record.citation, sources)
       );
     })
@@ -80,9 +96,11 @@ export function insightText(
     )
     .join("\n\n");
 }
-/** Approved findings whose event date is unknown. They are left out of dated reports until a date is confirmed. */
+/** Approved findings with no date at all: no stated event date and no usable source-document date. */
 export function undatedReportRecords(records: ProgramRecord[], sources: SourceVersion[]) {
-  return records.filter((r) => r.eventDateBasis === "document-date" && citationMatchesSource(r.citation, sources));
+  return records.filter(
+    (r) => recordAnchor(r, sources).date === null && citationMatchesSource(r.citation, sources),
+  );
 }
 export function reportEvidenceKey(
   records: ProgramRecord[],
@@ -102,6 +120,36 @@ export function reportEvidenceKey(
     ]),
   ]);
 }
+export type ReportProject = { id: string; code: string; name: string };
+
+/** Group findings by the project (CSO) their source document belongs to, so one programme report shows each project. */
+export function groupRecordsByProject(
+  records: ProgramRecord[],
+  projects: ReportProject[] = [],
+  sourceProjects: Record<string, string[]> = {},
+) {
+  if (!projects.length)
+    return [{ heading: "", project: null as ReportProject | null, records }] as { heading: string; project: ReportProject | null; records: ProgramRecord[] }[];
+  const groups: { heading: string; project: ReportProject | null; records: ProgramRecord[] }[] = projects
+    .map((project) => ({
+      heading: `${project.code}${project.name && project.name !== project.code ? ` · ${project.name}` : ""}`,
+      project,
+      records: records.filter((record) =>
+        (sourceProjects[record.citation.versionId] ?? []).includes(project.id),
+      ),
+    }))
+    .filter((group) => group.records.length);
+  const unassigned = records.filter(
+    (record) =>
+      !projects.some((project) =>
+        (sourceProjects[record.citation.versionId] ?? []).includes(project.id),
+      ),
+  );
+  if (unassigned.length)
+    groups.push({ heading: "No project assigned", project: null, records: unassigned });
+  return groups;
+}
+
 export function createPeriodReport({
   title,
   reportKind = "program-update",
@@ -112,6 +160,8 @@ export function createPeriodReport({
   sources,
   origin,
   insights = [],
+  projects = [],
+  sourceProjects = {},
 }: {
   title: string;
   reportKind?: "program-update" | "undp-final" | "undp-funding" | "undp-impact" | "undp-lessons";
@@ -122,6 +172,8 @@ export function createPeriodReport({
   sources: SourceVersion[];
   origin: string;
   insights?: Reflection[];
+  projects?: ReportProject[];
+  sourceProjects?: Record<string, string[]>;
 }) {
   if (!validDate(from) || !validDate(to))
     throw Error("Enter a valid start and end date.");
@@ -135,14 +187,30 @@ export function createPeriodReport({
     : "";
   const total = chosen.length + chosenInsights.length;
   const undatedText = undated.length
-    ? `\n\nDATE NOT CONFIRMED (not part of this period's results)\nThese approved findings do not state when the event happened. Confirm the event date in Review before relying on them.\n${undated.map((r, i) => `${i + 1}. ${r.title}\nSource: ${sources.find((s) => s.id === r.citation.versionId)?.title ?? "Source"}`).join("\n\n")}`
+    ? `\n\nNO USABLE DATE (not part of this period's results)\nThese approved findings state no event date and their source document has no usable date. Confirm the date in Review before relying on them.\n${undated.map((r, i) => `${i + 1}. ${r.title}\nSource: ${sources.find((s) => s.id === r.citation.versionId)?.title ?? "Source"}`).join("\n\n")}`
     : "";
-  const content = chosen
-    .map(
-      (record, index) =>
-        `${index + 1}. ${record.title}\n${record.statement}\nEvent date: ${record.eventDateBasis === "document-date" ? "not confirmed" : record.eventDate.slice(0, 10)}\nSource: ${sources.find((source) => source.id === record.citation.versionId)!.title}${(() => { const l = sources.find((source) => source.id === record.citation.versionId)?.passages.find((q) => q.id === record.citation.passageId)?.locator; return l ? ` (${l})` : ""; })()}\nOriginal passage: “${record.citation.quote}”\nLimit: ${record.limitation || "No additional limitation recorded."}`,
-    )
+  const recordLine = (record: ProgramRecord, index: number) => {
+    const anchor = recordAnchor(record, sources);
+    const source = sources.find((s) => s.id === record.citation.versionId);
+    const locator = source?.passages.find((q) => q.id === record.citation.passageId)?.locator;
+    return `${index + 1}. ${record.title}\n${record.statement}\nEvent date: ${anchor.basis === "document-date" ? `not confirmed; dated by source document (${anchor.date})` : record.eventDate.slice(0, 10)}\nSource: ${source?.title ?? "Source"}${locator ? ` (${locator})` : ""}\nOriginal passage: “${record.citation.quote}”\nLimit: ${record.limitation || "No additional limitation recorded."}`;
+  };
+  const groups = groupRecordsByProject(chosen, projects, sourceProjects);
+  const content = groups
+    .map((group) => {
+      const body = group.records.map((record, index) => recordLine(record, index)).join("\n\n");
+      return group.heading ? `${group.heading} (${group.records.length} reviewed finding${group.records.length === 1 ? "" : "s"})\n${body}` : body;
+    })
     .join("\n\n");
+  const projectSummary = groups.length > 1
+    ? `BY PROJECT\n${groups
+        .map((group) => {
+          const results = group.records.filter((r) => r.kind === "Result").length;
+          const risks = group.records.filter((r) => r.kind === "Risk").length;
+          return `${group.heading}: ${group.records.length} findings (${results} results, ${risks} risks or challenges)`;
+        })
+        .join("\n")}`
+    : "";
   const undpSections: Record<Exclude<typeof reportKind, "program-update">, string> = {
     "undp-final": [
       "1. Programme context and intended results",
@@ -198,13 +266,13 @@ export function createPeriodReport({
     ].join("\n\n"),
   };
   const nextSection = reportKind === "program-update" ? 0 : (undpSections[reportKind].match(/^\d+\. /gm) ?? []).length + 1;
-  const reflectionOutline = reportKind === "program-update" ? "" : `\n\n${undpSections[reportKind]}\n\n${nextSection}. Reviewed source-linked findings\n${[content, insightBlock].filter(Boolean).join("\n\n") || "No reviewed source-linked findings or team insights fall within this reporting window. Add or review evidence before making factual claims."}`;
+  const reflectionOutline = reportKind === "program-update" ? "" : `\n\n${undpSections[reportKind]}\n\n${nextSection}. Reviewed source-linked findings\n${[projectSummary, content, insightBlock].filter(Boolean).join("\n\n") || "No reviewed source-linked findings or team insights fall within this reporting window. Add or review evidence before making factual claims."}`;
   return {
     from,
     to,
     count: total,
     text: reportKind === "program-update"
-      ? `${title.trim() || "Program update"}\n${programName}\nReporting window: ${from} – ${to}\n\n${chosen.length} reviewed records${chosenInsights.length ? ` and ${chosenInsights.length} approved team insights` : ""} in this event-date window.\n\n${content || "No reviewed source-linked findings for this period. Review documents before reporting progress."}${insightBlock ? `\n\n${insightBlock}` : ""}${undatedText}\n\nDRAFT — assembled from reviewed records. Review scope and completeness before sharing.`
+      ? `${title.trim() || "Program update"}\n${programName}\nReporting window: ${from} – ${to}\n\n${chosen.length} reviewed records${chosenInsights.length ? ` and ${chosenInsights.length} approved team insights` : ""} in this event-date window.\n\n${[projectSummary, content].filter(Boolean).join("\n\n") || "No reviewed source-linked findings for this period. Review documents before reporting progress."}${insightBlock ? `\n\n${insightBlock}` : ""}${undatedText}\n\nDRAFT — assembled from reviewed records. Review scope and completeness before sharing.`
       : `${title.trim() || "UNDP programme report"}\n${programName}\nProgramme / evidence window: ${from} – ${to}\n\nDraft structure with ${chosen.length} reviewed source-linked findings${chosenInsights.length ? ` and ${chosenInsights.length} approved team insights` : ""} available for this period. Complete prompts with authorized programme knowledge; verify each claim and protect interview participants.\n\n${reflectionOutline}${undatedText}\n\nDRAFT — this is a writing aid, not a verified final report. Review evidence, consent, attribution and disclosure before sharing.`,
     filename: `MapToc-${reportKind === "program-update" ? "update" : "undp-report"}-${from}-${to}.txt`,
   };

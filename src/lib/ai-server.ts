@@ -11,6 +11,18 @@ export class AIError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Short machine-readable cause so the interface can tell quota from timeout from a bad quotation. */
+    public code:
+      | "quota"
+      | "busy"
+      | "timeout"
+      | "truncated"
+      | "schema"
+      | "quote_mismatch"
+      | "no_text"
+      | "provider"
+      | "auth"
+      | "busy_local" = "provider",
   ) {
     super(message);
   }
@@ -57,6 +69,7 @@ export function requireLocalRequest(request: Request) {
     throw new AIError(
       403,
       "Live AI is available in the local app. Hosted use requires authentication.",
+      "auth",
     );
   }
 }
@@ -67,7 +80,7 @@ export function reserveAIRequest() {
   const now = Date.now();
   recent = recent.filter((t) => now - t < 60_000);
   if (active >= 2 || recent.length >= 10)
-    throw new AIError(429, "AI is busy. Please try again in a minute.");
+    throw new AIError(429, "AI is busy. Please try again in a minute.", "busy_local");
   recent.push(now);
   active++;
   return () => {
@@ -90,7 +103,7 @@ Separate reported output, qualitative observation, hypothesis and measured outco
 Predictions are conditional hypotheses with explicit assumptions, never certainties or invented confidence.
 Do not infer causal impact, verified compliance, equipment receipt, clinical advice or spending from mere presence of a file.
 Do not invent owners, deadlines, standards or numeric metrics. Next steps are suggestions, not established requirements.
-Return up to 12 concise findings with limitations and up to 4 specific next steps. Spend the findings on the most decision-relevant facts, not on one long paragraph.
+Return up to 8 concise findings with limitations and up to 4 specific next steps. Keep each statement under 500 characters, each limitation under 200 characters and each quotation under 400 characters, so one answer always fits the output limit. Spend the findings on the most decision-relevant facts, not on one long paragraph.
 If the document has a table of figures (results, indicators, targets, baselines, budget lines, counts), give each key row or group its own finding with the exact numbers, units and period, and quote the row.
 If the document says an earlier report or figure was wrong or has been corrected, make that its own finding with kind Change, quoting the correction, and name what it corrects.
 In a plan, proposal or agreement, targets and expected outcomes are plans, not results: use kind Decision, start the statement with "Planned:", and give baseline, target, unit and date only as written. Use kind Result only for what a report says actually happened.
@@ -192,7 +205,7 @@ async function callGemini(
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: toGeminiSchema(aiProviderOutputSchema),
-            maxOutputTokens: 6000,
+            maxOutputTokens: 16000,
           },
         }),
       },
@@ -201,21 +214,32 @@ async function callGemini(
     throw new AIError(
       504,
       "The AI request timed out or could not connect. Your documents are still saved.",
+      "timeout",
     );
   }
   if (!response.ok) {
     throw new AIError(
       response.status === 429 ? 429 : 502,
       response.status === 429
-        ? "Google Gemini quota or rate limit reached. Try again later."
+        ? "Google Gemini quota or rate limit reached. Wait a few minutes, then try again."
         : response.status === 503
           ? "Google Gemini is temporarily busy. Try again in a moment."
           : response.status === 400 || response.status === 403
             ? "Google Gemini rejected the request. Check the configured API key and model."
             : "Google Gemini could not complete this request. Try again.",
+      response.status === 429
+        ? "quota"
+        : response.status === 503
+          ? "busy"
+          : response.status === 400 || response.status === 403
+            ? "auth"
+            : "provider",
     );
   }
   const payload = await response.json();
+  const candidate = (payload.candidates ?? [])[0] as
+    | { finishReason?: string; content?: { parts?: { text?: string }[] } }
+    | undefined;
   const outputText = (payload.candidates ?? [])
     .flatMap(
       (c: { content?: { parts?: { text?: string }[] } }) =>
@@ -223,10 +247,18 @@ async function callGemini(
     )
     .map((p: { text?: string }) => p.text || "")
     .join("");
+  // A cut-off answer is a size problem, not a bad quotation: say so and stop, instead of returning half JSON.
+  if (candidate?.finishReason === "MAX_TOKENS")
+    throw new AIError(
+      502,
+      "The answer was cut off before it finished (output limit). Retry, or analyse a shorter section of the document.",
+      "truncated",
+    );
   if (!outputText)
     throw new AIError(
       502,
       "AI returned an incomplete response. Try fewer documents.",
+      "truncated",
     );
   return outputText;
 }
@@ -237,27 +269,43 @@ export async function generateAI(
   signal?: AbortSignal,
 ): Promise<AIResult> {
   const config = aiConfiguration();
-  if (!config.ready) throw new AIError(503, config.message);
+  if (!config.ready) throw new AIError(503, config.message, "auth");
   const transcription = Boolean(file);
   if (config.provider === "gemini") {
     const outputText = await callGemini(request, file, config.model, signal);
+    let parsed: unknown;
     try {
-      const result = validateAIOutput(
-        JSON.parse(outputText),
-        request,
-        transcription,
+      parsed = JSON.parse(outputText);
+    } catch {
+      throw new AIError(
+        502,
+        "The AI answer was not valid JSON. Retry, or analyse a shorter section of the document.",
+        "schema",
       );
+    }
+    try {
+      const { output, rejected } = validateAIOutput(parsed, request, transcription);
+      // Keep whatever survived validation; fail only when nothing did.
+      if (!output.findings.length && !output.requirements?.length && rejected.length)
+        throw new AIError(
+          502,
+          `None of the ${rejected.length} suggested finding${rejected.length === 1 ? "" : "s"} matched the source text, so nothing was kept. Retry, or check that the document text was extracted correctly.`,
+          "quote_mismatch",
+        );
       return {
-        ...result,
+        ...output,
+        rejected,
         runId: crypto.randomUUID(),
         generatedAt: new Date().toISOString(),
         model: config.model,
         transcription,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof AIError) throw error;
       throw new AIError(
         502,
-        "The AI answer could not be validated against the evidence. Please retry or inspect the document.",
+        "The AI answer did not match the required structure. Retry, or analyse a shorter section of the document.",
+        "schema",
       );
     }
   }
@@ -341,22 +389,27 @@ export async function generateAI(
     .map((item: { text: string }) => item.text)
     .join("");
   try {
-    const result = validateAIOutput(
-      JSON.parse(outputText),
-      request,
-      transcription,
-    );
+    const { output, rejected } = validateAIOutput(JSON.parse(outputText), request, transcription);
+    if (!output.findings.length && !output.requirements?.length && rejected.length)
+      throw new AIError(
+        502,
+        `None of the ${rejected.length} suggested finding${rejected.length === 1 ? "" : "s"} matched the source text, so nothing was kept. Retry, or check that the document text was extracted correctly.`,
+        "quote_mismatch",
+      );
     return {
-      ...result,
+      ...output,
+      rejected,
       runId: crypto.randomUUID(),
       generatedAt: new Date().toISOString(),
       model: config.model,
       transcription,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof AIError) throw error;
     throw new AIError(
       502,
-      "The AI answer could not be validated against the evidence. Please retry or inspect the document.",
+      "The AI answer did not match the required structure. Retry, or analyse a shorter section of the document.",
+      "schema",
     );
   }
 }

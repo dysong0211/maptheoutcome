@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { aiSource, type AIRequest, type AIResult } from "./ai-contract";
+import { chunkPassages, mergeAnalyses } from "./analysis-sections";
 import { getCapturedFile } from "./browser-file-store";
 import { useMemoryStore } from "@/stores/program-memory-store";
 import type { SourceVersion } from "./program-memory";
@@ -10,7 +11,10 @@ import type { ConnectRequest, ConnectResult } from "./ai-connect-contract";
 /** A timed-out request may still have reached the AI service, so say so and do not suggest an instant retry. */
 function timeoutError(e: unknown): never {
   if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError"))
-    throw new Error("No answer after about 2.5 minutes. The request may still have reached the AI service and may have used some free quota. Your file is saved. Wait a few minutes, then try again once.");
+    throw Object.assign(
+      new Error("No answer after about 2.5 minutes. The request may still have reached the AI service and may have used some free quota. Your file is saved. Wait a few minutes, then try again once."),
+      { code: "timeout" as const },
+    );
   throw e;
 }
 
@@ -77,7 +81,10 @@ export async function requestAI(
   }).catch(timeoutError);
   const data = await response.json();
   if (!response.ok)
-    throw new Error(data.error || "AI request failed. Please retry.");
+    throw Object.assign(
+      new Error(data.error || "AI request failed. Please retry."),
+      { code: typeof data.code === "string" ? data.code : "provider" },
+    );
   return data as AIResult;
 }
 
@@ -93,17 +100,50 @@ export async function analyzeSource(source: SourceVersion) {
       type: source.mimeType,
     });
   }
-  const result = await requestAI(
-    {
-      mode: "analyze",
-      sources: [aiSource(source)],
-      question:
-        ["program-design","protocol","irb","sop","questionnaire"].includes(source.category??"")
-          ? "Read this program design or protocol. Summarize its objectives, planned outcomes and evidence requirements. Cite the source for each finding. In nextSteps propose the key deliverables and specific documents to collect for tracking, mentioning deadlines only when explicitly stated. Treat plans as plans, not achieved outcomes. Do not invent dates, commitments or requirements; identify missing information for human review."
-          : "Extract the significant outcome evidence, financial context, risks, qualitative insights and missing information from this document.",
-    },
-    file,
-  );
+  const question =
+    ["program-design","protocol","irb","sop","questionnaire"].includes(source.category??"")
+      ? "Read this program design or protocol. Summarize its objectives, planned outcomes and evidence requirements. Cite the source for each finding. In nextSteps propose the key deliverables and specific documents to collect for tracking, mentioning deadlines only when explicitly stated. Treat plans as plans, not achieved outcomes. Do not invent dates, commitments or requirements; identify missing information for human review."
+      : "Extract the significant outcome evidence, financial context, risks, qualitative insights and missing information from this document.";
+  // A document with no extracted passages is read as a file; anything else is split so one call always fits.
+  const sections = file ? [] : chunkPassages(source.passages);
+  let result: AIResult;
+  if (file || sections.length <= 1) {
+    result = await requestAI(
+      { mode: "analyze", sources: [aiSource(source)], question },
+      file,
+    );
+  } else {
+    const parts: AIResult[] = [];
+    const failures: NonNullable<AIResult["rejected"]> = [];
+    let firstError: unknown;
+    for (let i = 0; i < sections.length; i += 1) {
+      try {
+        parts.push(
+          await requestAI({
+            mode: "analyze",
+            sources: [{ ...aiSource(source), passages: sections[i] }],
+            question,
+          }),
+        );
+      } catch (error) {
+        firstError = firstError ?? error;
+        failures.push({
+          title: `Section ${i + 1} of ${sections.length} was not analysed`,
+          reason: "chunk-failed",
+          quote: "",
+        });
+      }
+    }
+    if (!parts.length) throw firstError;
+    result = mergeAnalyses(parts);
+    result.rejected = [...(result.rejected ?? []), ...failures];
+  }
+  // Chunk passage ids carry a -cN suffix; the stored source only knows the original passage id.
+  const known = new Set(source.passages.map((p) => p.id));
+  for (const finding of result.findings) {
+    const original = finding.passageId.replace(/-c\d+$/, "");
+    if (!known.has(finding.passageId) && known.has(original)) finding.passageId = original;
+  }
   if (!useMemoryStore.getState().addAIAnalysis(source, result))
     throw new Error(
       "The source or your role changed during analysis. Return to Program Manager and retry.",
