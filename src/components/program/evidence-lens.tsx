@@ -10,6 +10,7 @@ import { resolveCitation } from "@/lib/program-memory";
 import { lookupEvidence } from "@/lib/evidence-lookup";
 import { aiProviderName, requestAI, useAIStatus } from "@/lib/ai-client";
 import { aiSource, type AIResult } from "@/lib/ai-contract";
+import { selectAskSources } from "@/lib/ask-selection";
 import { LiveAnswer } from "@/components/program/live-intelligence";
 
 export function EvidenceLens({
@@ -152,10 +153,13 @@ export function EvidenceAsk({
   const [submitted, setSubmitted] = useState("");
   const {programId,records,sources} = useProgramEvidence();
   useEffect(()=>{setAnswer(null);setSubmitted("");setError("");setExcluded([]);},[programId]);
-  const selectedSources = sources.filter(
+  const availableSources = sources.filter(
     (s) => s.passages.length && !excluded.includes(s.id),
   );
-  const scope = JSON.stringify(selectedSources.map(aiSource));
+  // Ask only the documents the question is about, so one request stays inside the time and size budget.
+  const selection = selectAskSources(submitted || query, availableSources);
+  const selectedSources = selection.chosen;
+  const scope = JSON.stringify({ question: submitted, sources: selectedSources.map(aiSource) });
   async function ask(question: string) {
     if (busy) return;
     setSubmitted(question);
@@ -164,14 +168,16 @@ export function EvidenceAsk({
     if (mode === "sample") return;
     setBusy(true);
     try {
+      // Select from the question being asked, not from a state value that may still be one render behind.
+      const chosen = selectAskSources(question, availableSources).chosen;
       setAnswer(
         await requestAI({
           mode: "ask",
           question,
-          sources: selectedSources.map(aiSource),
+          sources: chosen.map(aiSource),
         }),
       );
-      setAnswerScope(scope);
+      setAnswerScope(JSON.stringify({ question, sources: chosen.map(aiSource) }));
     } catch (err) {
       setError(
         err instanceof Error
