@@ -2,9 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { aiSource, type AIRequest, type AIResult } from "./ai-contract";
-import { chunkPassages, mergeAnalyses } from "./analysis-sections";
+import {
+  chunkPassages,
+  mergeAnalyses,
+  MAX_FINDINGS_PER_DOCUMENT,
+} from "./analysis-sections";
+import { analysisSaveMessage, analysisSaveProblem } from "./analysis-save";
 import { getCapturedFile } from "./browser-file-store";
 import { useMemoryStore } from "@/stores/program-memory-store";
+import { useDemoStore } from "@/stores/demo-store";
 import type { SourceVersion } from "./program-memory";
 import type { ConnectRequest, ConnectResult } from "./ai-connect-contract";
 
@@ -144,10 +150,18 @@ export async function analyzeSource(source: SourceVersion) {
     const original = finding.passageId.replace(/-c\d+$/, "");
     if (!known.has(finding.passageId) && known.has(original)) finding.passageId = original;
   }
-  if (!useMemoryStore.getState().addAIAnalysis(source, result))
-    throw new Error(
-      "The source or your role changed during analysis. Return to Program Manager and retry.",
-    );
+  // Say what actually stopped the save. The role is checked here, so it is never guessed.
+  const store = useMemoryStore.getState();
+  const problem = analysisSaveProblem({
+    role: useDemoStore.getState().role,
+    storedSource: store.sources.find((item) => item.id === source.id),
+    snapshot: source,
+    result,
+    eventIds: store.events.map((event) => event.id),
+    maxFindings: MAX_FINDINGS_PER_DOCUMENT,
+  });
+  if (problem || !store.addAIAnalysis(source, result))
+    throw new Error(analysisSaveMessage(problem ?? "unknown"));
   return result;
 }
 

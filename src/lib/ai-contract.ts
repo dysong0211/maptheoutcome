@@ -61,34 +61,34 @@ export const aiRequirementSchema = z.object({
   quote: z.string().trim().min(1).max(1500),
   locator: z.string().min(1).max(300),
 });
+export const aiFindingSchema = z.object({
+  title: z.string().min(1).max(160),
+  kind: z.enum(["Result", "Decision", "Risk", "Change", "Lesson", "Question"]),
+  statement: z.string().min(1).max(600),
+  limitation: z.string().min(1).max(300),
+  sourceId: z.string().min(1).max(200),
+  passageId: z.string().max(200),
+  quote: z.string().trim().min(1).max(600),
+  eventDate: z.string().max(20).nullable().optional(),
+  placeInQuote: z.string().max(80).nullable().optional(),
+  locator: z.string().min(1).max(300),
+});
+/** One provider call may propose this many findings. A document analysed in sections may keep more. */
+export const MAX_FINDINGS_PER_CALL = 8;
 export const aiOutputSchema = z.object({
   requirements: z.array(aiRequirementSchema).max(8).optional(),
   document: documentSummarySchema.nullable().optional(),
-  findings: z
-    .array(
-      z.object({
-        title: z.string().min(1).max(160),
-        kind: z.enum([
-          "Result",
-          "Decision",
-          "Risk",
-          "Change",
-          "Lesson",
-          "Question",
-        ]),
-        statement: z.string().min(1).max(600),
-        limitation: z.string().min(1).max(300),
-        sourceId: z.string().min(1).max(200),
-        passageId: z.string().max(200),
-        quote: z.string().trim().min(1).max(600),
-        eventDate: z.string().max(20).nullable().optional(),
-        placeInQuote: z.string().max(80).nullable().optional(),
-        locator: z.string().min(1).max(300),
-      }),
-    )
-    .max(8),
+  findings: z.array(aiFindingSchema).max(MAX_FINDINGS_PER_CALL),
   nextSteps: z.array(z.string().min(1).max(500)).max(4),
 });
+/** The merged result of a sectioned analysis: same shape, a higher ceiling. */
+export function aiMergedOutputSchema(maxFindings: number) {
+  return aiOutputSchema.extend({
+    findings: z
+      .array(aiFindingSchema)
+      .max(Math.max(MAX_FINDINGS_PER_CALL, maxFindings)),
+  });
+}
 // New provider responses must include the document field; old saved responses remain readable.
 export const aiProviderOutputSchema = aiOutputSchema.extend({
   document: documentSummarySchema.nullable(),
@@ -127,8 +127,12 @@ export function validateAIOutput(
   raw: unknown,
   request: AIRequest,
   transcription: boolean,
+  options?: { maxFindings?: number },
 ): { output: AIOutput; rejected: RejectedFinding[] } {
-  const output = aiOutputSchema.parse(raw);
+  const cap = options?.maxFindings ?? MAX_FINDINGS_PER_CALL;
+  const schema =
+    cap > MAX_FINDINGS_PER_CALL ? aiMergedOutputSchema(cap) : aiOutputSchema;
+  const output = schema.parse(raw) as AIOutput;
   if (output.document?.readable === false && output.findings.length)
     throw new Error("Unreadable documents cannot produce findings.");
   const rejected: RejectedFinding[] = [];

@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useDemoStore, pilotSingleOperator } from "@/stores/demo-store";
 import { aiSource, validateAIOutput, type AIResult } from "@/lib/ai-contract";
+import { MAX_FINDINGS_PER_DOCUMENT } from "@/lib/analysis-sections";
 import {
   initialSources,
   initialRecords,
@@ -362,6 +363,8 @@ export const useMemoryStore = create<MemoryState>()(
               sources: [aiSource(source)],
             },
             result.transcription,
+            // A document analysed in sections legitimately returns more than one call's worth.
+            { maxFindings: MAX_FINDINGS_PER_DOCUMENT },
           ).output.findings;
         } catch {
           return false;
